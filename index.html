@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>営業日誌</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#f5f4f0;font-family:'Hiragino Sans','Hiragino Kaku Gothic ProN',Meiryo,sans-serif;padding-bottom:100px}
+.navy{background:#1a2744}
+.gold{color:#b8943f}
+input,textarea,button{font-family:inherit}
+textarea{resize:vertical}
+input[type=number]::-webkit-inner-spin-button{opacity:1}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<script type="text/babel">
+const {useState,useEffect,useCallback} = React;
+
+const C = {navy:"#1a2744",navyLight:"#243156",gold:"#b8943f",bg:"#f5f4f0",white:"#ffffff",gray:"#888",border:"#e0ddd5"};
+const SK = "sales_diary_v1";
+const CK = "sales_diary_cumulative_v1";
+const GK = "sales_diary_gas_url";
+
+const prepItems = ["お客様情報の確認","提案資料の準備","導入事例の確認","トーク・質問の練習","見積・条件の確認"];
+const goodItems = ["アポが取れた","商談ができた","お客様の反応が良かった","課題を引き出せた","提案に前向きな反応をもらえた"];
+const improveItems = ["話し方（声・スピード）","聞く力（ヒアリング）","提案内容","クロージング","時間の使い方"];
+
+const defState = {
+  branch:"",name:"",weather:"",topTask:"",
+  prepChecks:prepItems.map(()=>({checked:false,memo:"",showMemo:false})),
+  prepOther:{checked:false,text:""},
+  goodChecks:goodItems.map(()=>({checked:false,memo:"",showMemo:false})),
+  goodOther:{checked:false,text:""},
+  confidence:0,
+  improveChecks:improveItems.map(()=>({checked:false,memo:"",showMemo:false})),
+  improveOther:{checked:false,text:""},
+  nextImprove:"",
+  stats:{calls:0,visits:0,meetings:0,proposals:0,contracts:0,nextApo:0},
+  monthlyTarget:{terminalCount:0,saasCount:0,terminalAmount:0},
+  todayResult:{terminalCount:0,saasCount:0,terminalAmount:0},
+  learning:"",freeMemo:"",tomorrow:"",checkedEnd:false,
+};
+const defCum = {month:"",terminalCount:0,saasCount:0,terminalAmount:0};
+
+const ts = {width:"100%",border:`1px solid ${C.border}`,borderRadius:6,padding:"10px 12px",fontSize:14,minHeight:80,color:"#333",background:C.white};
+const is = {border:"none",borderBottom:`1px solid ${C.border}`,padding:"6px 0",fontSize:14,width:"100%",outline:"none",background:"transparent",color:"#333"};
+
+function SH({num,title,emoji}){
+  return <div style={{background:C.navy,color:C.white,padding:"12px 16px",borderRadius:"8px 8px 0 0",display:"flex",alignItems:"center",gap:10,fontSize:15,fontWeight:"bold"}}>
+    <span style={{background:C.gold,color:C.white,borderRadius:6,width:28,height:28,display:"flex",alignItems:"center",justifyContent:"center",fontWeight:"bold",fontSize:14,flexShrink:0}}>{num}</span>
+    {title} {emoji}
+  </div>;
+}
+
+function CheckItem({label,checked,onChange,memo,onMemo,showMemo,onToggle}){
+  return <div style={{borderBottom:`1px solid ${C.border}`,padding:"10px 0"}}>
+    <div style={{display:"flex",alignItems:"center",justifyContent:"space-between"}}>
+      <label style={{display:"flex",alignItems:"center",gap:10,cursor:"pointer",flex:1}}>
+        <input type="checkbox" checked={checked} onChange={onChange} style={{width:18,height:18,accentColor:C.gold}}/>
+        <span style={{fontSize:14,color:"#333"}}>{label}</span>
+      </label>
+      <button onClick={onToggle} style={{border:`1px solid ${C.border}`,borderRadius:20,padding:"4px 10px",fontSize:12,background:C.white,cursor:"pointer",color:"#555"}}>📝 メモ</button>
+    </div>
+    {showMemo && <input value={memo} onChange={onMemo} placeholder="メモを入力..." style={{...is,marginTop:8,fontSize:13}}/>}
+  </div>;
+}
+
+function NumInput({icon,label,value,unit,onChange}){
+  const [d,setD]=useState(String(value));
+  useEffect(()=>setD(String(value)),[value]);
+  return <div style={{border:`1px solid ${C.border}`,borderRadius:8,padding:"10px 6px",textAlign:"center"}}>
+    <div style={{fontSize:20}}>{icon}</div>
+    <div style={{fontSize:11,color:C.gray,margin:"3px 0",lineHeight:1.3}}>{label}</div>
+    <input type="number" min="0" value={d}
+      onFocus={()=>{if(d==="0")setD("");}}
+      onBlur={()=>{const n=parseInt(d,10);const v=isNaN(n)||n<0?0:n;setD(String(v));onChange(v);}}
+      onChange={e=>{setD(e.target.value);const n=parseInt(e.target.value,10);if(!isNaN(n)&&n>=0)onChange(n);}}
+      style={{width:"100%",border:"none",borderBottom:`2px solid ${C.gold}`,textAlign:"center",fontSize:18,fontWeight:"bold",color:C.navy,background:"transparent",outline:"none"}}
+    />
+    <div style={{fontSize:11,color:C.gray,marginTop:3}}>{unit}</div>
+  </div>;
+}
+
+function AmountInput({label,value,onChange}){
+  const [d,setD]=useState(String(value));
+  useEffect(()=>setD(String(value)),[value]);
+  return <div style={{marginBottom:12}}>
+    <div style={{fontSize:12,color:C.gray,marginBottom:4}}>{label}</div>
+    <div style={{display:"flex",alignItems:"center",gap:6}}>
+      <input type="number" min="0" value={d}
+        onFocus={()=>{if(d==="0")setD("");}}
+        onBlur={()=>{const n=parseInt(d,10);const v=isNaN(n)||n<0?0:n;setD(String(v));onChange(v);}}
+        onChange={e=>{setD(e.target.value);const n=parseInt(e.target.value,10);if(!isNaN(n)&&n>=0)onChange(n);}}
+        style={{...is,textAlign:"right",fontSize:16,fontWeight:"bold",color:C.navy}}
+      />
+      <span style={{fontSize:13,color:"#555",whiteSpace:"nowrap"}}>万円</span>
+    </div>
+  </div>;
+}
+
+function ProgressBar({label,current,target,unit}){
+  const pct=target>0?Math.min(100,Math.round(current/target*100)):0;
+  const col=pct>=100?"#4caf50":pct>=70?C.gold:"#ef5350";
+  return <div style={{marginBottom:14}}>
+    <div style={{display:"flex",justifyContent:"space-between",fontSize:12,marginBottom:4}}>
+      <span style={{fontWeight:"bold",color:"#ccc"}}>{label}</span>
+      <span style={{color:col}}>{pct}%　{current}{unit} / {target}{unit}</span>
+    </div>
+    <div style={{background:"rgba(255,255,255,0.2)",borderRadius:99,height:10,overflow:"hidden"}}>
+      <div style={{width:`${pct}%`,height:"100%",background:col,borderRadius:99,transition:"width 0.4s"}}/>
+    </div>
+  </div>;
+}
+
+function StarRating({value,onChange}){
+  return <div style={{display:"flex",gap:12,justifyContent:"center",padding:"8px 0"}}>
+    {[1,2,3,4,5].map(n=>(
+      <button key={n} onClick={()=>onChange(n)} style={{width:42,height:42,borderRadius:"50%",border:`2px solid ${value===n?C.gold:C.border}`,background:value===n?C.navy:C.white,color:value===n?C.gold:C.gray,fontWeight:"bold",fontSize:16,cursor:"pointer"}}>{n}</button>
+    ))}
+  </div>;
+}
+
+function App(){
+  const now=new Date();
+  const today=now.toLocaleDateString("ja-JP",{year:"numeric",month:"2-digit",day:"2-digit"});
+  const curMonth=`${now.getFullYear()}/${String(now.getMonth()+1).padStart(2,"0")}`;
+
+  const load=()=>{try{const r=localStorage.getItem(SK);if(r)return{...defState,...JSON.parse(r)};}catch{}return defState;};
+  const loadCum=()=>{try{const r=localStorage.getItem(CK);if(r){const d=JSON.parse(r);if(d.month!==curMonth)return{...defCum,month:curMonth};return d;}}catch{}return{...defCum,month:curMonth};};
+
+  const s=load();
+  const [branch,setBranch]=useState(s.branch);
+  const [name,setName]=useState(s.name);
+  const [weather,setWeather]=useState(s.weather);
+  const [topTask,setTopTask]=useState(s.topTask);
+  const [prepChecks,setPrepChecks]=useState(s.prepChecks);
+  const [prepOther,setPrepOther]=useState(s.prepOther);
+  const [goodChecks,setGoodChecks]=useState(s.goodChecks);
+  const [goodOther,setGoodOther]=useState(s.goodOther);
+  const [confidence,setConfidence]=useState(s.confidence);
+  const [improveChecks,setImproveChecks]=useState(s.improveChecks);
+  const [improveOther,setImproveOther]=useState(s.improveOther);
+  const [nextImprove,setNextImprove]=useState(s.nextImprove);
+  const [stats,setStats]=useState(s.stats);
+  const [mt,setMt]=useState(s.monthlyTarget||defState.monthlyTarget);
+  const [tr,setTr]=useState(s.todayResult||defState.todayResult);
+  const [learning,setLearning]=useState(s.learning);
+  const [freeMemo,setFreeMemo]=useState(s.freeMemo);
+  const [tomorrow,setTomorrow]=useState(s.tomorrow);
+  const [checkedEnd,setCheckedEnd]=useState(s.checkedEnd);
+  const [cum,setCum]=useState(loadCum);
+  const [gasUrl,setGasUrl]=useState(()=>localStorage.getItem(GK)||"");
+  const [sending,setSending]=useState(false);
+  const [sent,setSent]=useState(false);
+  const [error,setError]=useState("");
+  const [flash,setFlash]=useState(false);
+
+  const save=useCallback(()=>{
+    try{localStorage.setItem(SK,JSON.stringify({branch,name,weather,topTask,prepChecks,prepOther,goodChecks,goodOther,confidence,improveChecks,improveOther,nextImprove,stats,monthlyTarget:mt,todayResult:tr,learning,freeMemo,tomorrow,checkedEnd}));}catch{}
+  },[branch,name,weather,topTask,prepChecks,prepOther,goodChecks,goodOther,confidence,improveChecks,improveOther,nextImprove,stats,mt,tr,learning,freeMemo,tomorrow,checkedEnd]);
+  useEffect(()=>save(),[save]);
+
+  const saveGas=url=>{setGasUrl(url);localStorage.setItem(GK,url);};
+  const upd=(arr,set,i,f,v)=>{const n=[...arr];n[i]={...n[i],[f]:v};set(n);};
+
+  const reset=()=>{
+    if(!confirm("入力内容をリセットしますか？（GAS URL・累計は保持）"))return;
+    setBranch("");setName("");setWeather("");setTopTask("");
+    setPrepChecks(defState.prepChecks.map(x=>({...x})));setPrepOther({checked:false,text:""});
+    setGoodChecks(defState.goodChecks.map(x=>({...x})));setGoodOther({checked:false,text:""});
+    setConfidence(0);
+    setImproveChecks(defState.improveChecks.map(x=>({...x})));setImproveOther({checked:false,text:""});
+    setNextImprove("");setStats({calls:0,visits:0,meetings:0,proposals:0,contracts:0,nextApo:0});
+    setMt({terminalCount:0,saasCount:0,terminalAmount:0});setTr({terminalCount:0,saasCount:0,terminalAmount:0});
+    setLearning("");setFreeMemo("");setTomorrow("");setCheckedEnd(false);
+    setSent(false);setError("");localStorage.removeItem(SK);
+  };
+
+  const resetCum=()=>{
+    if(!confirm("今月の累計をリセットしますか？"))return;
+    const n={...defCum,month:curMonth};setCum(n);localStorage.setItem(CK,JSON.stringify(n));
+  };
+
+  const submit=async()=>{
+    if(!branch){alert("営業所名を入力してください");return;}
+    if(!name){alert("名前を入力してください");return;}
+    setSending(true);setError("");setSent(false);
+
+    const newCum={month:curMonth,terminalCount:cum.terminalCount+tr.terminalCount,saasCount:cum.saasCount+tr.saasCount,terminalAmount:cum.terminalAmount+tr.terminalAmount};
+    setCum(newCum);localStorage.setItem(CK,JSON.stringify(newCum));
+    setFlash(true);setTimeout(()=>setFlash(false),1500);
+
+    const prepList=prepItems.filter((_,i)=>prepChecks[i].checked).map((item,i)=>item+(prepChecks[i].memo?`(${prepChecks[i].memo})`:"")).join("、")+(prepOther.checked?`、その他:${prepOther.text}`:"");
+    const goodList=goodItems.filter((_,i)=>goodChecks[i].checked).map((item,i)=>item+(goodChecks[i].memo?`(${goodChecks[i].memo})`:"")).join("、")+(goodOther.checked?`、その他:${goodOther.text}`:"");
+    const improveList=improveItems.filter((_,i)=>improveChecks[i].checked).map((item,i)=>item+(improveChecks[i].memo?`(${improveChecks[i].memo})`:"")).join("、")+(improveOther.checked?`、その他:${improveOther.text}`:"");
+
+    const payload={date:today,branch,name,weather,topTask,prep:prepList,good:goodList,confidence,improve:improveList,nextImprove,calls:stats.calls,visits:stats.visits,meetings:stats.meetings,proposals:stats.proposals,contracts:stats.contracts,nextApo:stats.nextApo,targetTerminalCount:mt.terminalCount,targetSaasCount:mt.saasCount,targetTerminalAmount:mt.terminalAmount,todayTerminalCount:tr.terminalCount,todaySaasCount:tr.saasCount,todayTerminalAmount:tr.terminalAmount,cumTerminalCount:newCum.terminalCount,cumSaasCount:newCum.saasCount,cumTerminalAmount:newCum.terminalAmount,learning,freeMemo,tomorrow};
+
+    if(gasUrl){
+      try{
+        const res=await fetch(gasUrl,{method:"POST",headers:{"Content-Type":"text/plain"},body:JSON.stringify(payload)});
+        setSent(true);
+      }catch(e){
+        setError("スプレッドシートへの送信に失敗しました。GASのURLを確認してください。");
+      }
+    } else {
+      setSent(true);
+    }
+    setSending(false);
+  };
+
+  const wb={background:C.white,borderRadius:"0 0 8px 8px",padding:16};
+
+  return <div style={{background:C.bg,minHeight:"100vh"}}>
+    {/* Header */}
+    <div style={{background:C.navy,padding:"24px 20px 20px",position:"relative",overflow:"hidden"}}>
+      <div style={{position:"absolute",right:0,top:0,width:120,height:"100%",background:C.gold,opacity:0.15,transform:"skewX(-10deg) translateX(40px)"}}/>
+      <p style={{color:C.gold,fontSize:11,marginBottom:4,letterSpacing:2}}>今日の積み重ねが、明日の成果をつくる</p>
+      <div style={{display:"flex",alignItems:"center",gap:12}}>
+        <h1 style={{color:C.white,fontSize:28,fontWeight:"bold"}}>営業日誌</h1>
+        <span style={{border:`2px solid ${C.gold}`,color:C.gold,padding:"2px 12px",borderRadius:4,fontWeight:"bold",fontSize:16}}>挑む。</span>
+      </div>
+      <p style={{color:C.gold,fontSize:12,marginTop:8,opacity:0.85}}>できるまでやる。やり抜く力が営業の誇り。</p>
+    </div>
+    <div style={{background:C.navyLight,padding:"6px 16px"}}>
+      <span style={{color:C.gold,fontSize:11}}>💾 入力内容は自動保存されます</span>
+    </div>
+
+    <div style={{padding:"16px 16px 40px",maxWidth:600,margin:"0 auto"}}>
+
+      {/* 基本情報 */}
+      <div style={{background:C.white,borderRadius:8,padding:16,marginBottom:16}}>
+        <div style={{fontSize:13,color:"#333",marginBottom:8}}><b>日付：</b>{today}</div>
+        <div style={{borderBottom:`2px solid ${C.gold}`,marginBottom:14}}/>
+        <div style={{marginBottom:14}}>
+          <div style={{fontSize:11,color:C.gray,fontWeight:"bold",marginBottom:4}}>営業所名 <span style={{color:"red"}}>*</span></div>
+          <input value={branch} onChange={e=>setBranch(e.target.value)} placeholder="営業所名を入力" style={{...is,fontWeight:"bold",fontSize:15}}/>
+        </div>
+        <div style={{display:"flex",gap:16}}>
+          <div style={{flex:1}}>
+            <div style={{fontSize:11,color:C.gray,fontWeight:"bold",marginBottom:4}}>名前 <span style={{color:"red"}}>*</span></div>
+            <input value={name} onChange={e=>setName(e.target.value)} placeholder="氏名を入力" style={is}/>
+          </div>
+          <div style={{flex:1}}>
+            <div style={{fontSize:11,color:C.gray,fontWeight:"bold",marginBottom:4}}>天気</div>
+            <input value={weather} onChange={e=>setWeather(e.target.value)} placeholder="晴れ/曇り/雨" style={is}/>
+          </div>
+        </div>
+      </div>
+
+      {/* 月間目標・実績 */}
+      <div style={{marginBottom:16}}>
+        <div style={{background:C.navy,color:C.white,padding:"12px 16px",borderRadius:"8px 8px 0 0",display:"flex",alignItems:"center",gap:10,fontSize:15,fontWeight:"bold"}}>
+          <span style={{background:C.gold,color:C.white,borderRadius:6,width:28,height:28,display:"flex",alignItems:"center",justifyContent:"center",fontWeight:"bold",fontSize:14}}>★</span>
+          月間目標・実績管理 📈
+        </div>
+        <div style={wb}>
+          <div style={{background:"#f0f4ff",borderRadius:8,padding:14,marginBottom:14}}>
+            <p style={{fontSize:13,fontWeight:"bold",color:C.navy,marginBottom:12}}>🎯 今月の目標</p>
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:10}}>
+              <NumInput icon="📱" label="端末 販売数" unit="台" value={mt.terminalCount} onChange={v=>setMt(p=>({...p,terminalCount:v}))}/>
+              <NumInput icon="☁️" label="SaaS 販売数" unit="件" value={mt.saasCount} onChange={v=>setMt(p=>({...p,saasCount:v}))}/>
+            </div>
+            <AmountInput label="📱 端末 売上目標（万円）" value={mt.terminalAmount} onChange={v=>setMt(p=>({...p,terminalAmount:v}))}/>
+          </div>
+          <div style={{background:"#fff8e8",borderRadius:8,padding:14,marginBottom:14}}>
+            <p style={{fontSize:13,fontWeight:"bold",color:C.navy,marginBottom:12}}>📝 本日の実績</p>
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:10}}>
+              <NumInput icon="📱" label="端末 販売数" unit="台" value={tr.terminalCount} onChange={v=>setTr(p=>({...p,terminalCount:v}))}/>
+              <NumInput icon="☁️" label="SaaS 販売数" unit="件" value={tr.saasCount} onChange={v=>setTr(p=>({...p,saasCount:v}))}/>
+            </div>
+            <AmountInput label="📱 端末 売上（万円）" value={tr.terminalAmount} onChange={v=>setTr(p=>({...p,terminalAmount:v}))}/>
+          </div>
+          <div style={{background:C.navy,borderRadius:8,padding:14}}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}>
+              <p style={{fontSize:13,fontWeight:"bold",color:C.white}}> 📊 {curMonth} 累計・達成率</p>
+              <button onClick={resetCum} style={{fontSize:10,color:C.gold,background:"transparent",border:`1px solid ${C.gold}`,borderRadius:10,padding:"2px 8px",cursor:"pointer"}}>月初リセット</button>
+            </div>
+            <p style={{fontSize:10,color:"#aaa",marginBottom:12}}>※「保存する」を押すたびに本日実績が累計に加算されます</p>
+            <ProgressBar label="📱 端末 販売数" current={cum.terminalCount} target={mt.terminalCount} unit="台"/>
+            <ProgressBar label="☁️ SaaS 販売数" current={cum.saasCount} target={mt.saasCount} unit="件"/>
+            <ProgressBar label="📱 端末 売上" current={cum.terminalAmount} target={mt.terminalAmount} unit="万円"/>
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:8,marginTop:4}}>
+              {[{label:"端末 累計",val:cum.terminalCount,unit:"台"},{label:"SaaS 累計",val:cum.saasCount,unit:"件"},{label:"端末売上 累計",val:cum.terminalAmount,unit:"万円"}].map(({label,val,unit})=>(
+                <div key={label} style={{background:"rgba(255,255,255,0.1)",borderRadius:6,padding:"8px 10px",textAlign:"center"}}>
+                  <div style={{fontSize:10,color:"#aaa",marginBottom:2}}>{label}</div>
+                  <div style={{fontSize:20,fontWeight:"bold",color:C.gold}}>{val}</div>
+                  <div style={{fontSize:10,color:"#aaa"}}>{unit}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* 1 */}
+      <div style={{marginBottom:16}}>
+        <SH num={1} title="明日、いちばん大事な仕事は？" emoji="🎯"/>
+        <div style={wb}>
+          <p style={{fontSize:12,color:C.gray,marginBottom:10}}>最優先で達成したいことを１つ書く</p>
+          <textarea value={topTask} onChange={e=>setTopTask(e.target.value)} placeholder="例：○○社への提案書を完成させる" style={ts}/>
+        </div>
+      </div>
+
+      {/* 2 */}
+      <div style={{marginBottom:16}}>
+        <SH num={2} title="そのために何を準備する？" emoji="📋"/>
+        <div style={wb}>
+          <p style={{fontSize:12,color:C.gray,marginBottom:4}}>当てはまるものにチェックし、具体的に書く</p>
+          {prepItems.map((item,i)=>(
+            <CheckItem key={i} label={item} checked={prepChecks[i].checked} onChange={e=>upd(prepChecks,setPrepChecks,i,"checked",e.target.checked)} memo={prepChecks[i].memo} onMemo={e=>upd(prepChecks,setPrepChecks,i,"memo",e.target.value)} showMemo={prepChecks[i].showMemo} onToggle={()=>upd(prepChecks,setPrepChecks,i,"showMemo",!prepChecks[i].showMemo)}/>
+          ))}
+          <div style={{display:"flex",alignItems:"center",gap:10,paddingTop:10}}>
+            <input type="checkbox" checked={prepOther.checked} onChange={e=>setPrepOther({...prepOther,checked:e.target.checked})} style={{width:18,height:18,accentColor:C.gold}}/>
+            <span style={{fontSize:14,color:"#555",whiteSpace:"nowrap"}}>その他（</span>
+            <input value={prepOther.text} onChange={e=>setPrepOther({...prepOther,text:e.target.value})} placeholder="内容を入力" style={{...is,flex:1}}/>
+            <span style={{fontSize:14,color:"#555"}}>）</span>
+          </div>
+        </div>
+      </div>
+
+      {/* 3 */}
+      <div style={{marginBottom:16}}>
+        <SH num={3} title="今日の良かったことは？" emoji="👍"/>
+        <div style={wb}>
+          <p style={{fontSize:12,color:C.gray,marginBottom:4}}>当てはまるものにチェックし、具体的に書く</p>
+          {goodItems.map((item,i)=>(
+            <CheckItem key={i} label={item} checked={goodChecks[i].checked} onChange={e=>upd(goodChecks,setGoodChecks,i,"checked",e.target.checked)} memo={goodChecks[i].memo} onMemo={e=>upd(goodChecks,setGoodChecks,i,"memo",e.target.value)} showMemo={goodChecks[i].showMemo} onToggle={()=>upd(goodChecks,setGoodChecks,i,"showMemo",!goodChecks[i].showMemo)}/>
+          ))}
+          <div style={{display:"flex",alignItems:"center",gap:10,paddingTop:10,borderBottom:`1px solid ${C.border}`,paddingBottom:10}}>
+            <input type="checkbox" checked={goodOther.checked} onChange={e=>setGoodOther({...goodOther,checked:e.target.checked})} style={{width:18,height:18,accentColor:C.gold}}/>
+            <span style={{fontSize:14,color:"#555",whiteSpace:"nowrap"}}>その他（</span>
+            <input value={goodOther.text} onChange={e=>setGoodOther({...goodOther,text:e.target.value})} placeholder="内容を入力" style={{...is,flex:1}}/>
+            <span style={{fontSize:14,color:"#555"}}>）</span>
+          </div>
+          <div style={{background:C.navy,borderRadius:8,padding:"12px 16px",marginTop:12}}>
+            <p style={{color:C.white,fontSize:13,fontWeight:"bold",marginBottom:4}}>今日の自信レベル</p>
+            <p style={{color:C.gold,fontSize:11,marginBottom:8}}>（低）　　　（高）</p>
+            <StarRating value={confidence} onChange={setConfidence}/>
+          </div>
+        </div>
+      </div>
+
+      {/* 4 */}
+      <div style={{marginBottom:16}}>
+        <SH num={4} title="もう一度やれるなら、何を変える？" emoji="🏃"/>
+        <div style={wb}>
+          <p style={{fontSize:12,color:C.gray,marginBottom:4}}>当てはまるものにチェックし、具体的に書く</p>
+          {improveItems.map((item,i)=>(
+            <CheckItem key={i} label={item} checked={improveChecks[i].checked} onChange={e=>upd(improveChecks,setImproveChecks,i,"checked",e.target.checked)} memo={improveChecks[i].memo} onMemo={e=>upd(improveChecks,setImproveChecks,i,"memo",e.target.value)} showMemo={improveChecks[i].showMemo} onToggle={()=>upd(improveChecks,setImproveChecks,i,"showMemo",!improveChecks[i].showMemo)}/>
+          ))}
+          <div style={{display:"flex",alignItems:"center",gap:10,paddingTop:10,paddingBottom:10,borderBottom:`1px solid ${C.border}`}}>
+            <input type="checkbox" checked={improveOther.checked} onChange={e=>setImproveOther({...improveOther,checked:e.target.checked})} style={{width:18,height:18,accentColor:C.gold}}/>
+            <span style={{fontSize:14,color:"#555",whiteSpace:"nowrap"}}>その他（</span>
+            <input value={improveOther.text} onChange={e=>setImproveOther({...improveOther,text:e.target.value})} placeholder="内容を入力" style={{...is,flex:1}}/>
+            <span style={{fontSize:14,color:"#555"}}>）</span>
+          </div>
+          <div style={{background:C.navy,borderRadius:6,padding:"8px 12px",marginTop:12}}>
+            <p style={{color:C.white,fontSize:13,fontWeight:"bold"}}>次回どう改善するか？　具体的に書く</p>
+          </div>
+          <textarea value={nextImprove} onChange={e=>setNextImprove(e.target.value)} placeholder="次回の改善点を具体的に記入してください" style={{...ts,borderRadius:"0 0 6px 6px"}}/>
+        </div>
+      </div>
+
+      {/* 5 */}
+      <div style={{marginBottom:16}}>
+        <SH num={5} title="本日の活動・数字の記録" emoji="📊"/>
+        <div style={{background:C.navyLight,padding:"4px 16px 10px"}}>
+          <p style={{color:C.gold,fontSize:11,marginTop:8}}>数字は行動の結果。まずは量、そして質へ。</p>
+        </div>
+        <div style={{background:C.white,borderRadius:"0 0 8px 8px",padding:16}}>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:10}}>
+            {[{icon:"📞",label:"架電数",key:"calls",unit:"件"},{icon:"🏢",label:"訪問件数",key:"visits",unit:"件"},{icon:"🤝",label:"商談件数",key:"meetings",unit:"件"},{icon:"📝",label:"提案・見積",key:"proposals",unit:"件"},{icon:"✅",label:"契約件数",key:"contracts",unit:"件"},{icon:"📅",label:"次回アポ",key:"nextApo",unit:"件"}].map(({icon,label,key,unit})=>(
+              <NumInput key={key} icon={icon} label={label} unit={unit} value={stats[key]} onChange={v=>setStats(p=>({...p,[key]:v}))}/>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* 6 */}
+      <div style={{marginBottom:16}}>
+        <SH num={6} title="今日の学び・気づき" emoji="💡"/>
+        <div style={wb}>
+          <p style={{fontSize:12,color:C.gray,marginBottom:10}}>印象に残ったこと、学んだことを書く</p>
+          <textarea value={learning} onChange={e=>setLearning(e.target.value)} placeholder="今日感じたこと、気づいたことを自由に書いてください" style={ts}/>
+        </div>
+      </div>
+
+      {/* メモ */}
+      <div style={{marginBottom:16}}>
+        <div style={{background:"#666",color:C.white,padding:"12px 16px",borderRadius:"8px 8px 0 0",fontWeight:"bold",fontSize:15}}>✏️ 一言メモ（自由記入）</div>
+        <div style={wb}><textarea value={freeMemo} onChange={e=>setFreeMemo(e.target.value)} placeholder="自由にメモを記入してください" style={ts}/></div>
+      </div>
+
+      {/* 明日 */}
+      <div style={{marginBottom:16}}>
+        <div style={{background:C.navy,color:C.white,padding:"12px 16px",borderRadius:"8px 8px 0 0",fontWeight:"bold",fontSize:15,display:"flex",alignItems:"center",gap:8}}>
+          <span style={{color:C.gold}}>▶▶</span> 明日への一言
+        </div>
+        <div style={wb}>
+          <textarea value={tomorrow} onChange={e=>setTomorrow(e.target.value)} placeholder="明日の自分へのメッセージ、目標を書く" style={ts}/>
+          <label style={{display:"flex",alignItems:"flex-start",gap:10,marginTop:12,cursor:"pointer",background:C.bg,borderRadius:6,padding:"10px 12px"}}>
+            <input type="checkbox" checked={checkedEnd} onChange={e=>setCheckedEnd(e.target.checked)} style={{width:18,height:18,marginTop:2,accentColor:C.gold}}/>
+            <span style={{fontSize:13,color:"#555",lineHeight:1.6}}>今日も一日、お疲れさまでした！<br/>明日も「挑む」気持ちで頑張りましょう！</span>
+          </label>
+        </div>
+      </div>
+
+      {/* GAS URL */}
+      <div style={{background:C.white,borderRadius:8,padding:16,marginBottom:16,border:`2px solid ${gasUrl?C.border:C.gold}`}}>
+        <p style={{fontSize:13,fontWeight:"bold",color:C.navy,marginBottom:4,display:"flex",alignItems:"center",gap:6}}>
+          🔗 Google スプレッドシート 送信先URL
+          {gasUrl&&<span style={{color:"#4caf50",fontSize:11,fontWeight:"normal"}}>✅ 設定済み</span>}
+        </p>
+        <p style={{fontSize:11,color:C.gray,marginBottom:10}}>Google Apps Script のデプロイURLを入力してください</p>
+        <input value={gasUrl} onChange={e=>saveGas(e.target.value)} placeholder="https://script.google.com/macros/s/..." style={{...is,border:`1px solid ${C.border}`,borderRadius:6,padding:"8px 12px",fontSize:13}}/>
+      </div>
+
+      {error&&<p style={{color:"#e65100",fontSize:13,textAlign:"center",marginBottom:8,background:"#fff3e0",padding:"8px 12px",borderRadius:6}}>{error}</p>}
+      {sent&&<div style={{background:"#e8f5e9",border:"2px solid #4caf50",borderRadius:8,padding:16,marginBottom:16,textAlign:"center"}}>
+        <p style={{color:"#2e7d32",fontWeight:"bold",fontSize:16,marginBottom:4}}>✅ 保存完了！</p>
+        <p style={{color:"#388e3c",fontSize:12}}>{gasUrl?"累計に加算し、スプレッドシートにも送信しました。":"累計に加算しました。（GAS URL未設定）"}</p>
+      </div>}
+
+      <div style={{display:"flex",gap:12}}>
+        <button onClick={reset} style={{flex:1,background:C.navyLight,color:C.white,border:"none",borderRadius:8,padding:16,fontSize:15,fontWeight:"bold",cursor:"pointer"}}>リセット</button>
+        <button onClick={submit} disabled={sending} style={{flex:3,background:flash?"#4caf50":sending?"#aaa":C.gold,color:C.white,border:"none",borderRadius:8,padding:16,fontSize:16,fontWeight:"bold",cursor:sending?"not-allowed":"pointer",transition:"background 0.3s"}}>
+          {sending?"⏳ 保存中...":flash?"✅ 保存しました！":"💾 保存する（累計に反映）"}
+        </button>
+      </div>
+    </div>
+  </div>;
+}
+
+ReactDOM.createRoot(document.getElementById("app")).render(<App/>);
+</script>
+</body>
+</html>
